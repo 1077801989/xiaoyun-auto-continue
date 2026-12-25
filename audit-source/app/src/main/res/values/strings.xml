@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">小云自动续聊</string>
+    <string name="accessibility_description">仅在用户开启后读取 ChatGPT 界面状态，并执行用户设定的续聊操作。</string>
+</resources>
