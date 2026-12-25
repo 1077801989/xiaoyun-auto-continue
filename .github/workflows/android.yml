@@ -44,6 +44,14 @@ jobs:
           test -f build-source/settings.gradle.kts
           test -f build-source/app/build.gradle.kts
 
+      - name: Inspect ScreenCaptureService source
+        run: |
+          SOURCE_FILE="$(find build-source -name ScreenCaptureService.kt -print -quit)"
+          test -n "$SOURCE_FILE"
+          echo "SOURCE_FILE=$SOURCE_FILE"
+          echo "----- ScreenCaptureService.kt lines 140-170 -----"
+          nl -ba "$SOURCE_FILE" | sed -n '140,170p'
+
       - name: Run unit tests and Android lint
         run: |
           gradle --no-daemon -p build-source testDebugUnitTest lintDebug
