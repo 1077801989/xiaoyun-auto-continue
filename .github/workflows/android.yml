@@ -44,6 +44,24 @@ jobs:
           test -f build-source/settings.gradle.kts
           test -f build-source/app/build.gradle.kts
 
+      - name: Fix ScreenCaptureService indentation
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("build-source/app/src/main/java/com/xiaoyun/autocontinue/ScreenCaptureService.kt")
+          lines = p.read_text(encoding="utf-8").splitlines()
+          target = "VisualState.newChatButtonCandidate = null"
+
+          matches = [i for i, line in enumerate(lines) if line.strip() == target]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected exactly one target line, found {len(matches)}")
+
+          lines[matches[0]] = "                        " + target
+          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(f"Fixed indentation at line {matches[0] + 1}")
+          PY
+
       - name: Inspect ScreenCaptureService source
         run: |
           SOURCE_FILE="$(find build-source -name ScreenCaptureService.kt -print -quit)"
