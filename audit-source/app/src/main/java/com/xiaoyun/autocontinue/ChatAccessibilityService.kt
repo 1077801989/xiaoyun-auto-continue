@@ -439,11 +439,11 @@ class ChatAccessibilityService : AccessibilityService() {
     }
 
     private fun observeScrollEvent(event: AccessibilityEvent) {
-        val source = event.source
-        if (source?.isScrollable != true && event.maxScrollY <= 0) return
-        val sourceKey = (source?.viewIdResourceName ?: "") + "|" + (source?.className?.toString() ?: "")
-        val currentY = event.scrollY
-        val maxY = event.maxScrollY
+        val source = event.source ?: return
+        if (!source.isScrollable && source.maxScrollY <= 0) return
+        val sourceKey = (source.viewIdResourceName ?: "") + "|" + (source.className?.toString() ?: "")
+        val currentY = source.scrollY
+        val maxY = source.maxScrollY
         val now = SystemClock.elapsedRealtime()
         val previousY = if (sourceKey == lastScrollSourceKey) lastObservedScrollY else null
         if (previousY != null && ScrollFollowPolicy.isUserScrollingUp(previousY, currentY, lastAutoScrollAt, now)) {
