@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'xiaoyun_auto_continue_v1_3_0_final.zip'
+      - 'xiaoyun_auto_continue_v1_3_2_safety_fix.zip'
       - '.github/workflows/android.yml'
 
 jobs:
@@ -38,9 +38,9 @@ jobs:
 
       - name: Extract source archive
         run: |
-          test -f xiaoyun_auto_continue_v1_3_0_final.zip
+          test -f xiaoyun_auto_continue_v1_3_2_safety_fix.zip
           mkdir -p build-source
-          unzip -q -o xiaoyun_auto_continue_v1_3_0_final.zip -d build-source
+          unzip -q -o xiaoyun_auto_continue_v1_3_2_safety_fix.zip -d build-source
           test -f build-source/settings.gradle.kts
           test -f build-source/app/build.gradle.kts
 
@@ -55,6 +55,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: XiaoYun-V1.3.0-final-debug
+          name: XiaoYun-V1.3.2-safety-fix-debug
           path: build-source/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
