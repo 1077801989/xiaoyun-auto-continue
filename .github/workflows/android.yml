@@ -1,3 +1,4 @@
+
 name: Build XiaoYun Android APK
 
 on:
@@ -43,44 +44,71 @@ jobs:
           test -f build-source/settings.gradle.kts
           test -f build-source/app/build.gradle.kts
 
-      - name: Diagnose ScreenCaptureService indentation
+      - name: Fix and verify ScreenCaptureService indentation
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
           p = Path("build-source/app/src/main/java/com/xiaoyun/autocontinue/ScreenCaptureService.kt")
           lines = p.read_text(encoding="utf-8").splitlines()
+
           target = "VisualState.newChatButtonCandidate = null"
+          matches = [i for i, line in enumerate(lines) if line.strip() == target]
 
-          matches = [
-              i for i, line in enumerate(lines)
-              if line.strip() == target
-          ]
+          if len(matches) != 2:
+              raise SystemExit(f"Expected exactly 2 target lines, found {len(matches)}")
 
-          print(f"TOTAL MATCHES: {len(matches)}")
+          first, second = matches
 
-          for number, i in enumerate(matches, 1):
-              print(f"\n========== MATCH {number} ==========")
-              print(f"LINE NUMBER: {i + 1}")
-              print(f"INDENTATION: {len(lines[i]) - len(lines[i].lstrip())}")
-              print("CONTEXT:")
+          if "VisualState.blueButtonCandidate = null" not in lines[first - 1]:
+              raise SystemExit("First target context mismatch; refusing to modify")
 
-              start = max(0, i - 7)
-              end = min(len(lines), i + 8)
+          if "AutoState.logOncePerChange" not in lines[first + 1]:
+              raise SystemExit("First target following context mismatch; refusing to modify")
 
-              for j in range(start, end):
-                  print(f"{j + 1}: {lines[j]!r}")
+          if "private fun stopCapture()" not in "\n".join(lines[max(0, second - 6):second]):
+              raise SystemExit("Second target is not in stopCapture; refusing to modify")
 
-          if not matches:
-              raise SystemExit("Target code was not found")
+          expected_indent = len(lines[first - 1]) - len(lines[first - 1].lstrip())
+          lines[first] = " " * expected_indent + target
 
-          print("\nDIAGNOSIS COMPLETE")
+          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          updated = p.read_text(encoding="utf-8").splitlines()
+          updated_matches = [i for i, line in enumerate(updated) if line.strip() == target]
+
+          first_indent = len(updated[updated_matches[0]]) - len(updated[updated_matches[0]].lstrip())
+          second_indent = len(updated[updated_matches[1]]) - len(updated[updated_matches[1]].lstrip())
+
+          print(f"First target line: {updated_matches[0] + 1}, indentation: {first_indent}")
+          print(f"Second target line: {updated_matches[1] + 1}, indentation: {second_indent}")
+
+          if first_indent != 24:
+              raise SystemExit(f"First indentation should be 24, got {first_indent}")
+
+          if second_indent != 8:
+              raise SystemExit(f"Second indentation should remain 8, got {second_indent}")
+
+          print("SOURCE INDENTATION VERIFIED")
           PY
 
-      - name: Inspect ScreenCaptureService source
+      - name: Inspect repaired source
         run: |
-          SOURCE_FILE="$(find build-source -name ScreenCaptureService.kt -print -quit)"
-          test -n "$SOURCE_FILE"
-          echo "SOURCE_FILE=$SOURCE_FILE"
-          echo "----- ScreenCaptureService.kt lines 140-170 -----"
-          nl -ba "$SOURCE_FILE" | sed -n '140,170p'
+          SOURCE_FILE="build-source/app/src/main/java/com/xiaoyun/autocontinue/ScreenCaptureService.kt"
+          echo "----- Lines 148-160 -----"
+          nl -ba "$SOURCE_FILE" | sed -n '148,160p'
+          echo "----- Lines 252-260 -----"
+          nl -ba "$SOURCE_FILE" | sed -n '252,260p'
+
+      - name: Run tests, lint and build APK
+        working-directory: build-source
+        run: |
+          gradle testDebugUnitTest lintDebug assembleDebug --no-daemon
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: XiaoYun-Auto-Continue-Debug-APK
+          path: build-source/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
