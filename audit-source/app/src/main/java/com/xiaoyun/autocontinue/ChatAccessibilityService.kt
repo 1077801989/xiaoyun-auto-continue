@@ -42,6 +42,7 @@ class ChatAccessibilityService : AccessibilityService() {
     private var pollScheduled = false
     private var manualScrollPaused = false
     private var lastObservedScrollY: Int? = null
+    private var lastObservedMaxScrollY: Int = 0
     private var lastScrollSourceKey: String? = null
     private var generationScrollInitialized = false
     private var lastAutoScrollAt = 0L
@@ -440,10 +441,12 @@ class ChatAccessibilityService : AccessibilityService() {
 
     private fun observeScrollEvent(event: AccessibilityEvent) {
         val source = event.source ?: return
-        if (!source.isScrollable && source.maxScrollY <= 0) return
+        val currentY = event.getScrollY()
+        val maxY = event.getMaxScrollY()
+        if (!source.isScrollable && maxY <= 0) return
+
+        // Scroll offsets belong to AccessibilityRecord (the event), not its source node.
         val sourceKey = (source.viewIdResourceName ?: "") + "|" + (source.className?.toString() ?: "")
-        val currentY = source.scrollY
-        val maxY = source.maxScrollY
         val now = SystemClock.elapsedRealtime()
         val previousY = if (sourceKey == lastScrollSourceKey) lastObservedScrollY else null
         if (previousY != null && ScrollFollowPolicy.isUserScrollingUp(previousY, currentY, lastAutoScrollAt, now)) {
@@ -456,24 +459,28 @@ class ChatAccessibilityService : AccessibilityService() {
         }
         lastScrollSourceKey = sourceKey
         lastObservedScrollY = currentY
+        lastObservedMaxScrollY = maxY
     }
 
     private fun followWhileGenerating(root: AccessibilityNodeInfo, now: Long) {
         if (scrollActionInFlight || scrollGestureInFlight) return
         val node = findBestScrollContainer(root) ?: return
         val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
-        val maxY = node.maxScrollY
-        val currentY = node.scrollY
+        val sourceKey = (node.viewIdResourceName ?: "") + "|" + (node.className?.toString() ?: "")
+        val hasScrollMetrics = sourceKey == lastScrollSourceKey &&
+            lastObservedScrollY != null && lastObservedMaxScrollY > 0
+        val currentY = if (hasScrollMetrics) lastObservedScrollY ?: 0 else 0
+        val maxY = if (hasScrollMetrics) lastObservedMaxScrollY else 0
         val tolerance = maxOf(96, (bounds.height() * 0.08f).toInt())
-        val atBottom = ScrollFollowPolicy.isAtBottom(currentY, maxY, tolerance)
+        val atBottom = hasScrollMetrics &&
+            ScrollFollowPolicy.isAtBottom(currentY, maxY, tolerance)
 
         if (!generationScrollInitialized) {
             generationScrollInitialized = true
-            // Only infer a non-bottom reading position when Android exposes a real scroll range.
-            // A zero maxScrollY can mean the node does not report its range, not that it is at top.
-            if (maxY > 0 && !atBottom && !manualScrollPaused) {
+            // Without matching event metrics, do not guess the user's reading position.
+            if (!hasScrollMetrics || !atBottom) {
                 manualScrollPaused = true
-                AutoState.log("回答开始时页面不在底部；为避免打断阅读，暂不自动跟随")
+                AutoState.log("回答开始时无法确认页面位于底部；为避免抢占阅读，暂不自动跟随")
             }
         }
         if (atBottom) {
@@ -483,7 +490,7 @@ class ChatAccessibilityService : AccessibilityService() {
             }
             return
         }
-        if (manualScrollPaused || now - lastAutoScrollAt < 450L) return
+        if (manualScrollPaused || !hasScrollMetrics || now - lastAutoScrollAt < 450L) return
 
         lastAutoScrollAt = now
         if (node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
@@ -495,9 +502,8 @@ class ChatAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Gesture fallback is limited to the detected conversation scroll container.
-        if (bounds.width() <= 0 || bounds.height() <= 0) return
-        if (maxY > 0 && currentY >= maxY - tolerance) return
+        // Gesture fallback is permitted only when event metrics prove we are not at the bottom.
+        if (bounds.width() <= 0 || bounds.height() <= 0 || atBottom) return
         val x = bounds.centerX().toFloat()
         val fromY = (bounds.top + bounds.height() * 0.68f).toFloat()
         val toY = (bounds.top + bounds.height() * 0.32f).toFloat()
