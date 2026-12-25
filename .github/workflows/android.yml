@@ -8,6 +8,9 @@ on:
       - 'xiaoyun_auto_continue_v1_3_2_safety_fix.zip'
       - '.github/workflows/android.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -43,6 +46,19 @@ jobs:
           unzip -q -o xiaoyun_auto_continue_v1_3_2_safety_fix.zip -d build-source
           test -f build-source/settings.gradle.kts
           test -f build-source/app/build.gradle.kts
+
+      - name: Preserve extracted source for direct audit
+        run: |
+          set -euo pipefail
+          mkdir -p audit-source
+          cp -a build-source/. audit-source/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add audit-source
+          if ! git diff --cached --quiet; then
+            git commit -m "Add extracted V1.3.2 source for V1.3.3 audit"
+            git push origin HEAD:dev/v1.3.3-performance-scroll
+          fi
 
       - name: Fix and verify ScreenCaptureService indentation
         run: |
