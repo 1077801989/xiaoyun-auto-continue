@@ -28,17 +28,26 @@ class ChatAccessibilityService : AccessibilityService() {
         fun discardPendingNotSentByUser() { activeService?.discardPendingNotSentByUserInternal() }
 
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
-        private const val POLL_MS = 1200L
-        private const val STABLE_MS = 2400L
+        private const val POLL_MS = 850L
+        private const val GENERATING_POLL_MS = 450L
+        private const val STABLE_MS = 1800L
         private const val CONTINUE_TEXT = "继续"
         private const val HANDOFF = "请回忆并延续刚才的聊天。请恢复之前讨论的目标、重要要求、已经完成的工作、当前进度、未解决问题和下一步任务。不要从头开始；在恢复后继续之前的工作。如果你无法读取旧聊天内容，请明确说明，不要编造记忆。"
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var lastSnapshot: Int? = null
+    private var lastSnapshot: String? = null
     private var stableSince = 0L
     private var lastPackageSeen = false
     private var pollScheduled = false
+    private var manualScrollPaused = false
+    private var lastObservedScrollY: Int? = null
+    private var lastScrollSourceKey: String? = null
+    private var generationScrollInitialized = false
+    private var lastAutoScrollAt = 0L
+    private var scrollActionInFlight = false
+    private var scrollGestureInFlight = false
+    private var generationWasActive = false
     private var pendingText: String? = null
     private var pendingHandoff = false
     private var sendAttempts = 0
@@ -57,8 +66,18 @@ class ChatAccessibilityService : AccessibilityService() {
         override fun run() {
             pollScheduled = false
             if (!AutoState.running) return
-            evaluateCurrentScreen()
-            schedulePoll(POLL_MS)
+            try {
+                evaluateCurrentScreen()
+            } catch (e: Exception) {
+                AutoState.logOncePerChange("页面检查发生异常，轮询将自动恢复：" + e.javaClass.simpleName)
+            } finally {
+                if (AutoState.running) {
+                    schedulePoll(if (AutoState.phase == AutoState.Phase.GENERATING) GENERATING_POLL_MS else POLL_MS)
+                } else {
+                    scrollActionInFlight = false
+                    scrollGestureInFlight = false
+                }
+            }
         }
     }
 
@@ -130,6 +149,7 @@ class ChatAccessibilityService : AccessibilityService() {
         if (pkg == CHATGPT_PACKAGE) {
             if (!lastPackageSeen) AutoState.log("已检测到 ChatGPT 页面事件")
             lastPackageSeen = true
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) observeScrollEvent(event)
             // Schedule an immediate check only when none is already queued.
             schedulePoll()
         }
@@ -203,15 +223,21 @@ class ChatAccessibilityService : AccessibilityService() {
             AutoState.Phase.CHECKING_INITIAL -> {
                 if (generating) {
                     AutoState.phase = AutoState.Phase.GENERATING
+                    generationWasActive = true
+                    generationScrollInitialized = false
                     AutoState.markProgress("检测到 ChatGPT 正在生成")
                     resetStability()
+                    followWhileGenerating(root, now)
                 } else sendContinueIfStable(root, text, now)
             }
             AutoState.Phase.WAITING_FOR_GENERATION, AutoState.Phase.WAITING_FOR_HANDOFF -> {
                 if (generating) {
                     AutoState.phase = AutoState.Phase.GENERATING
+                    generationWasActive = true
+                    generationScrollInitialized = false
                     AutoState.markProgress("检测到新一轮回答开始")
                     resetStability()
+                    followWhileGenerating(root, now)
                 } else if (nonComposerBaselineHash != null && nonComposerHash != nonComposerBaselineHash && isComposerReady(lower)) {
                     if (quickReplyCandidateHash != nonComposerHash) {
                         quickReplyCandidateHash = nonComposerHash
@@ -230,7 +256,21 @@ class ChatAccessibilityService : AccessibilityService() {
                 }
             }
             AutoState.Phase.GENERATING -> {
-                if (generating) resetStability() else sendContinueIfStable(root, text, now)
+                if (generating) {
+                    generationWasActive = true
+                    followWhileGenerating(root, now)
+                    resetStability()
+                } else {
+                    if (generationWasActive) {
+                        generationWasActive = false
+                        generationScrollInitialized = false
+                        scrollActionInFlight = false
+                        scrollGestureInFlight = false
+                        resetStability()
+                        AutoState.log("检测到回答生成结束；已停止自动跟随，开始判断回答是否稳定完成")
+                    }
+                    sendContinueIfStable(root, text, now)
+                }
             }
             AutoState.Phase.WAITING_FOR_NEW_CHAT -> {
                 val popupStillVisible = visualLower.contains("上下文窗口已达上限") || visualLower.contains("contextwindow")
@@ -370,7 +410,9 @@ class ChatAccessibilityService : AccessibilityService() {
             AutoState.log("页面看似可输入，但未找到可编辑输入框")
             return
         }
-        val snapshot = screenText.hashCode()
+        // Ignore OCR overlays and volatile UI timers; fingerprint conversation text only.
+        val snapshot = StableTextPolicy.normalize(collectNonEditableText(root))
+        if (snapshot.isBlank()) return
         if (snapshot != lastSnapshot) {
             lastSnapshot = snapshot
             stableSince = now
@@ -394,6 +436,108 @@ class ChatAccessibilityService : AccessibilityService() {
         AutoState.log(if (AutoState.researchMode) "研究模式：根据已保存进度生成下一轮研究指令" else "页面稳定，准备输入“继续”")
         beginSend(input, outgoing, false, isResearchTask)
         resetStability()
+    }
+
+    private fun observeScrollEvent(event: AccessibilityEvent) {
+        val source = event.source
+        if (source?.isScrollable != true && event.maxScrollY <= 0) return
+        val sourceKey = (source?.viewIdResourceName ?: "") + "|" + (source?.className?.toString() ?: "")
+        val currentY = event.scrollY
+        val maxY = event.maxScrollY
+        val now = SystemClock.elapsedRealtime()
+        val previousY = if (sourceKey == lastScrollSourceKey) lastObservedScrollY else null
+        if (previousY != null && ScrollFollowPolicy.isUserScrollingUp(previousY, currentY, lastAutoScrollAt, now)) {
+            manualScrollPaused = true
+            AutoState.logOncePerChange("检测到用户主动向上阅读；已暂停自动跟随，不会抢占屏幕")
+        }
+        if (ScrollFollowPolicy.isAtBottom(currentY, maxY, 96)) {
+            if (manualScrollPaused) AutoState.log("检测到页面已回到底部；恢复自动跟随")
+            manualScrollPaused = false
+        }
+        lastScrollSourceKey = sourceKey
+        lastObservedScrollY = currentY
+    }
+
+    private fun followWhileGenerating(root: AccessibilityNodeInfo, now: Long) {
+        if (scrollActionInFlight || scrollGestureInFlight) return
+        val node = findBestScrollContainer(root) ?: return
+        val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+        val maxY = node.maxScrollY
+        val currentY = node.scrollY
+        val tolerance = maxOf(96, (bounds.height() * 0.08f).toInt())
+        val atBottom = ScrollFollowPolicy.isAtBottom(currentY, maxY, tolerance)
+
+        if (!generationScrollInitialized) {
+            generationScrollInitialized = true
+            if (!atBottom && !manualScrollPaused) {
+                manualScrollPaused = true
+                AutoState.log("回答开始时页面不在底部；为避免打断阅读，暂不自动跟随")
+            }
+        }
+        if (atBottom) {
+            if (manualScrollPaused) {
+                manualScrollPaused = false
+                AutoState.log("检测到页面已回到底部；恢复自动跟随")
+            }
+            return
+        }
+        if (manualScrollPaused || now - lastAutoScrollAt < 450L) return
+
+        lastAutoScrollAt = now
+        if (node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+            scrollActionInFlight = true
+            handler.postDelayed({
+                scrollActionInFlight = false
+                requestImmediatePollInternal()
+            }, 350L)
+            return
+        }
+
+        // Gesture fallback is limited to the detected conversation scroll container.
+        if (bounds.width() <= 0 || bounds.height() <= 0) return
+        if (maxY > 0 && currentY >= maxY - tolerance) return
+        val x = bounds.centerX().toFloat()
+        val fromY = (bounds.top + bounds.height() * 0.68f).toFloat()
+        val toY = (bounds.top + bounds.height() * 0.32f).toFloat()
+        val path = Path().apply { moveTo(x, fromY); lineTo(x, toY) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 180L))
+            .build()
+        scrollGestureInFlight = true
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                scrollGestureInFlight = false
+                requestImmediatePollInternal()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                scrollGestureInFlight = false
+                AutoState.logOncePerChange("自动跟随滚动手势被系统取消；稍后重新检查")
+                requestImmediatePollInternal()
+            }
+        }, handler)
+        if (!accepted) scrollGestureInFlight = false
+    }
+
+    private fun findBestScrollContainer(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val rootBounds = android.graphics.Rect().also(root::getBoundsInScreen)
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = 0L
+        fun visit(node: AccessibilityNodeInfo) {
+            if (node.isVisibleToUser && node.isScrollable && !node.isEditable) {
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                val area = bounds.width().toLong() * bounds.height().toLong()
+                val overlapsContent = bounds.bottom > rootBounds.top + rootBounds.height() * 0.18f &&
+                    bounds.top < rootBounds.bottom - rootBounds.height() * 0.12f
+                if (overlapsContent && bounds.width() > rootBounds.width() * 0.45f &&
+                    bounds.height() > rootBounds.height() * 0.18f && area > bestArea) {
+                    best = node
+                    bestArea = area
+                }
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(::visit)
+        }
+        visit(root)
+        return best
     }
 
     private fun isGenerating(text: String): Boolean =

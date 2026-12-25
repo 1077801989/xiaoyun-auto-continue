@@ -151,7 +151,7 @@ class ScreenCaptureService : Service() {
                 .addOnFailureListener {
                     if (session == captureSession) {
                         VisualState.blueButtonCandidate = null
-        VisualState.newChatButtonCandidate = null
+                        VisualState.newChatButtonCandidate = null
                         AutoState.logOncePerChange("视觉文字识别失败：${it.localizedMessage ?: "未知错误"}")
                     }
                 }

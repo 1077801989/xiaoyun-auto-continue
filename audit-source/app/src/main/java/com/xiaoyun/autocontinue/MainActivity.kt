@@ -55,7 +55,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         root.addView(TextView(this).apply { text = "小云自动续聊"; textSize = 26f })
-        root.addView(TextView(this).apply { text = "V1.3.0 · 最终功能整合版"; textSize = 15f })
+        root.addView(TextView(this).apply { text = "V1.3.3 · 自动跟随与稳定性优化"; textSize = 15f })
         root.addView(TextView(this).apply {
             text = "无障碍读取界面结构；屏幕视觉识别需你单独授权。画面只在本机分析，不上传。"
             textSize = 14f
