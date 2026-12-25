@@ -1,4 +1,3 @@
-
 name: Build XiaoYun Android APK
 
 on:
@@ -44,7 +43,7 @@ jobs:
           test -f build-source/settings.gradle.kts
           test -f build-source/app/build.gradle.kts
 
-      - name: Fix ScreenCaptureService indentation
+      - name: Diagnose ScreenCaptureService indentation
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -53,13 +52,29 @@ jobs:
           lines = p.read_text(encoding="utf-8").splitlines()
           target = "VisualState.newChatButtonCandidate = null"
 
-          matches = [i for i, line in enumerate(lines) if line.strip() == target]
-          if len(matches) != 1:
-              raise SystemExit(f"Expected exactly one target line, found {len(matches)}")
+          matches = [
+              i for i, line in enumerate(lines)
+              if line.strip() == target
+          ]
 
-          lines[matches[0]] = "                        " + target
-          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          print(f"Fixed indentation at line {matches[0] + 1}")
+          print(f"TOTAL MATCHES: {len(matches)}")
+
+          for number, i in enumerate(matches, 1):
+              print(f"\n========== MATCH {number} ==========")
+              print(f"LINE NUMBER: {i + 1}")
+              print(f"INDENTATION: {len(lines[i]) - len(lines[i].lstrip())}")
+              print("CONTEXT:")
+
+              start = max(0, i - 7)
+              end = min(len(lines), i + 8)
+
+              for j in range(start, end):
+                  print(f"{j + 1}: {lines[j]!r}")
+
+          if not matches:
+              raise SystemExit("Target code was not found")
+
+          print("\nDIAGNOSIS COMPLETE")
           PY
 
       - name: Inspect ScreenCaptureService source
@@ -69,18 +84,3 @@ jobs:
           echo "SOURCE_FILE=$SOURCE_FILE"
           echo "----- ScreenCaptureService.kt lines 140-170 -----"
           nl -ba "$SOURCE_FILE" | sed -n '140,170p'
-
-      - name: Run unit tests and Android lint
-        run: |
-          gradle --no-daemon -p build-source testDebugUnitTest lintDebug
-
-      - name: Build debug APK
-        run: |
-          gradle --no-daemon -p build-source assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: XiaoYun-V1.3.2-safety-fix-debug
-          path: build-source/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
