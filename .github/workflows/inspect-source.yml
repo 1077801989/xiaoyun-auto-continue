@@ -1,0 +1,37 @@
+name: Inspect packaged XiaoYun source
+
+on:
+  push:
+    branches:
+      - dev/v1.3.3-performance-scroll
+    paths:
+      - '.github/workflows/inspect-source.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout development branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Extract source archive for inspection
+        run: |
+          set -euo pipefail
+          mkdir -p audit-source
+          unzip -q -o xiaoyun_auto_continue_v1_3_2_safety_fix.zip -d audit-source
+          test -f audit-source/settings.gradle.kts
+          test -f audit-source/app/src/main/java/com/xiaoyun/autocontinue/ChatAccessibilityService.kt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add audit-source
+          if git diff --cached --quiet; then
+            echo "No extracted source changes."
+          else
+            git commit -m "Add extracted source for V1.3.3 audit"
+            git push origin HEAD:dev/v1.3.3-performance-scroll
+          fi
