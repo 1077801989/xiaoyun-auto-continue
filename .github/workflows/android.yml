@@ -1,10 +1,11 @@
+
 name: Build XiaoYun Android APK
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - "xiaoyun_auto_continue_v1_source.zip"
+      - "xiaoyun_auto_continue_v1_fixed.zip"
       - ".github/workflows/android.yml"
 
 jobs:
@@ -28,7 +29,7 @@ jobs:
 
       - name: Extract Android project
         run: |
-          unzip -o "xiaoyun_auto_continue_v1_source.zip" -d .
+          unzip -o "xiaoyun_auto_continue_v1_fixed.zip" -d xiaoyun_auto_continue_v1
           test -f "xiaoyun_auto_continue_v1/app/build.gradle.kts"
 
       - name: Build debug APK
