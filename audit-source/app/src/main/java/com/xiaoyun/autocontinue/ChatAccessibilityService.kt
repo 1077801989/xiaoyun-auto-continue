@@ -469,7 +469,9 @@ class ChatAccessibilityService : AccessibilityService() {
 
         if (!generationScrollInitialized) {
             generationScrollInitialized = true
-            if (!atBottom && !manualScrollPaused) {
+            // Only infer a non-bottom reading position when Android exposes a real scroll range.
+            // A zero maxScrollY can mean the node does not report its range, not that it is at top.
+            if (maxY > 0 && !atBottom && !manualScrollPaused) {
                 manualScrollPaused = true
                 AutoState.log("回答开始时页面不在底部；为避免打断阅读，暂不自动跟随")
             }
